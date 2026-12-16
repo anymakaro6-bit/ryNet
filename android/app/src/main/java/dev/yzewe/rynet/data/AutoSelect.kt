@@ -111,6 +111,10 @@ object AutoSelect {
     const val ACTION = "dev.yzewe.rynet.AUTO"
     private const val STATE = "auto-state.json"
     private const val LEARNED = "auto-learned2.json"
+    private const val QUALITY = "auto-quality.json"
+    private const val QUALITY_KEEP = 512
+    private const val QUALITY_MAX_AGE = 14L * 24 * 60 * 60 * 1000
+    private val qualityLock = Any()
     private const val WHITELIST_PENALTY = 100_000
     private const val PROBE_MS = 3500
     private const val RACE_MS = 700L
@@ -240,12 +244,130 @@ object AutoSelect {
         return Learned(set("yes"), set("no"))
     }
 
-    private fun learn(ctx: Context, passed: List<String>, failed: List<String>, squeezed: List<String>) {
-        if (passed.isEmpty() && squeezed.isEmpty()) return
+    internal fun learn(ctx: Context, passed: List<String>, failed: List<String>, squeezed: List<String>) {
+        if (passed.isEmpty() && failed.isEmpty() && squeezed.isEmpty()) return
+        val passedNow = passed.toSet()
+        val failedNow = failed.toSet() - passedNow
+        val squeezedNow = squeezed.toSet() - passedNow - failedNow
         val old = learned(ctx)
-        val yes = (old.yes.filter { it !in passed && it !in squeezed } + passed).takeLast(LEARNED_KEEP)
-        val no = (old.no.filter { it !in passed && it !in failed && it !in squeezed } + failed.filter { it !in old.yes } + squeezed).takeLast(LEARNED_KEEP)
+
+        // A fresh success or failure replaces the previous classification for that signature.
+        val yes = (old.yes.filter {
+            it !in passedNow && it !in failedNow && it !in squeezedNow
+        } + passedNow).distinct().takeLast(LEARNED_KEEP)
+
+        val no = (
+            old.no.filter {
+                it !in passedNow && it !in yes && it !in failedNow && it !in squeezedNow
+            } + failedNow + squeezedNow
+        ).filter { it !in yes }.distinct().takeLast(LEARNED_KEEP)
+
         Store.write(ctx, LEARNED, JSONObject().put("yes", JSONArray(yes)).put("no", JSONArray(no)).toString())
+    }
+
+    internal data class Quality(
+        val samples: Int = 0,
+        val failures: Int = 0,
+        val averageMs: Double = -1.0,
+        val jitterMs: Double = 0.0,
+        val slow: Int = 0,
+        val updatedAt: Long = 0L
+    )
+
+    private fun qualityKey(signature: String, network: String): String =
+        network.trim().ifBlank { "unknown" } + "|" + signature
+
+    internal fun quality(ctx: Context, signature: String, network: String): Quality {
+        val raw = Store.read(ctx, QUALITY) ?: return Quality()
+        val items = runCatching { JSONObject(raw).optJSONObject("items") }.getOrNull()
+            ?: return Quality()
+        val q = items.optJSONObject(qualityKey(signature, network)) ?: return Quality()
+        return Quality(
+            samples = q.optInt("samples").coerceAtLeast(0),
+            failures = q.optInt("failures").coerceAtLeast(0),
+            averageMs = q.optDouble("averageMs", -1.0),
+            jitterMs = q.optDouble("jitterMs").coerceAtLeast(0.0),
+            slow = q.optInt("slow").coerceAtLeast(0),
+            updatedAt = q.optLong("updatedAt")
+        )
+    }
+
+    internal fun qualityPenalty(q: Quality, now: Long = System.currentTimeMillis()): Int {
+        val age = now - q.updatedAt
+        if (q.updatedAt <= 0L || age < 0L || age > QUALITY_MAX_AGE) return 0
+
+        val samples = q.samples.coerceAtLeast(0)
+        val failures = q.failures.coerceAtLeast(0)
+        val observations = samples + failures
+        val reliabilityPenalty = if (observations >= 3) {
+            (failures.toLong() * 220L / observations).toInt().coerceIn(0, 220)
+        } else 0
+        val jitterPenalty = if (samples >= 3 && q.jitterMs.isFinite()) {
+            (q.jitterMs * 0.35).toInt().coerceIn(0, 100)
+        } else 0
+        val slowPenalty = q.slow.coerceIn(0, 4) * 45
+        return reliabilityPenalty + jitterPenalty + slowPenalty
+    }
+
+    internal fun recordQuality(
+        ctx: Context,
+        signature: String,
+        network: String,
+        attempts: List<Int>,
+        wasSlow: Boolean,
+        now: Long = System.currentTimeMillis()
+    ) {
+        if (attempts.isEmpty() && !wasSlow) return
+        synchronized(qualityLock) {
+            val root = Store.read(ctx, QUALITY)
+                ?.let { runCatching { JSONObject(it) }.getOrNull() }
+                ?: JSONObject()
+            val items = root.optJSONObject("items") ?: JSONObject()
+            val key = qualityKey(signature, network)
+            val old = items.optJSONObject(key) ?: JSONObject()
+            val oldAt = old.optLong("updatedAt")
+            val fresh = oldAt > 0L && now >= oldAt && now - oldAt <= QUALITY_MAX_AGE
+
+            var samples = if (fresh) old.optInt("samples").coerceAtLeast(0) else 0
+            var failures = if (fresh) old.optInt("failures").coerceAtLeast(0) else 0
+            var average = if (fresh) old.optDouble("averageMs", -1.0) else -1.0
+            var jitter = if (fresh) old.optDouble("jitterMs").coerceAtLeast(0.0) else 0.0
+
+            attempts.forEach { value ->
+                if (value >= 0) {
+                    if (average < 0.0 || !average.isFinite()) {
+                        average = value.toDouble()
+                    } else {
+                        jitter = jitter * 0.75 + kotlin.math.abs(value - average) * 0.25
+                        average = average * 0.75 + value * 0.25
+                    }
+                    samples = (samples + 1).coerceAtMost(10_000)
+                } else {
+                    failures = (failures + 1).coerceAtMost(10_000)
+                }
+            }
+
+            val slow = ((if (fresh) old.optInt("slow").coerceAtLeast(0) else 0) +
+                if (wasSlow) 1 else 0).coerceAtMost(10_000)
+
+            items.put(key, JSONObject()
+                .put("samples", samples)
+                .put("failures", failures)
+                .put("averageMs", average)
+                .put("jitterMs", jitter)
+                .put("slow", slow)
+                .put("updatedAt", now))
+
+            val keys = items.keys().asSequence()
+                .toList()
+                .sortedByDescending { items.optJSONObject(it)?.optLong("updatedAt") ?: 0L }
+                .take(QUALITY_KEEP)
+            val bounded = JSONObject()
+            keys.forEach { itemKey ->
+                items.optJSONObject(itemKey)?.let { bounded.put(itemKey, it) }
+            }
+            Store.write(ctx, QUALITY, JSONObject().put("items", bounded).toString())
+        }
     }
 
     private class Entry(
@@ -443,6 +565,11 @@ object AutoSelect {
         return bestSamples >= 2 && currentSamples >= 2 && best.toLong() + need < current
     }
 
+    internal fun switchesQuick(best: Int, current: Int, margin: Int): Boolean {
+        val need = maxOf(margin, SWITCH_MIN_MS, (current.toLong() * SWITCH_SHARE / 100).toInt())
+        return best.toLong() + need < current
+    }
+
     internal fun <T> preferring(list: List<T>, prefer: (T) -> Boolean): List<T> = list.filter(prefer).ifEmpty { list }
 
     fun evaluate(ctx: Context, s: Settings, run: Run): AutoState {
@@ -530,6 +657,15 @@ object AutoSelect {
             }
         }
         fun visible(e: Entry): List<Int> = if (e.key in squeezed) listOf(-1) else tries[e.key].orEmpty()
+        all.filter { it.key in tries }.forEach { e ->
+            recordQuality(
+                ctx = ctx,
+                signature = sig(e.p),
+                network = netName,
+                attempts = tries[e.key].orEmpty(),
+                wasSlow = e.key in squeezed
+            )
+        }
         val speeds = if (s.autoSpeed) SpeedTest.history(ctx).groupBy { it.name }.mapValues { (_, v) -> v.first().download } else emptyMap()
 
         fun score(e: Entry): Int {
@@ -541,7 +677,16 @@ object AutoSelect {
             val fast = speeds[e.p.name]?.let { (it / 5).toInt().coerceIn(0, 40) } ?: 0
             val pin = if (s.autoPins && e.pinned) PIN_MS else 0
             val bypass = if (mode == NetMode.Free && e.bypass) WHITELIST_PENALTY else 0
-            return median + loss - fast - pin + bypass
+            val history = quality(ctx, sig(e.p), netName)
+            val historyFresh = history.updatedAt > 0L &&
+                System.currentTimeMillis() >= history.updatedAt &&
+                System.currentTimeMillis() - history.updatedAt <= QUALITY_MAX_AGE
+            val historicalLatency = if (
+                historyFresh && history.samples >= 3 && history.averageMs.isFinite() && history.averageMs >= 0.0
+            ) {
+                ((history.averageMs - median) * 0.20).toInt().coerceIn(-60, 100)
+            } else 0
+            return median + loss + historicalLatency + qualityPenalty(history) - fast - pin + bypass
         }
 
         val marks = s.autoWlMarked
@@ -568,7 +713,7 @@ object AutoSelect {
         val chosen = when {
             best == null -> null
             cur == null || run.failed -> best.first.sel
-            run.quick -> if (best.second + s.autoMargin < cur.second) best.first.sel else cur.first.sel
+            run.quick -> if (switchesQuick(best.second, cur.second, s.autoMargin)) best.first.sel else cur.first.sel
             switches(best.second, cur.second, s.autoMargin, samples(best.first), samples(cur.first)) -> best.first.sel
             else -> cur.first.sel
         }

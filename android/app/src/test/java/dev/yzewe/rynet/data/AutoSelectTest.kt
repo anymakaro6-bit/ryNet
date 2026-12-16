@@ -202,4 +202,43 @@ class AutoSelectTest {
         assertTrue(kept.autoSkipSubs.isEmpty() && kept.autoSkip.isEmpty())
         assertFalse(s.onlySubs(emptySet()).autoWlMarked)
     }
+
+    @Test
+    fun quickSwitchRequiresMeaningfulImprovement() {
+        assertFalse(AutoSelect.switchesQuick(140, 200, 50))
+        assertFalse(AutoSelect.switchesQuick(500, 650, 50))
+        assertTrue(AutoSelect.switchesQuick(400, 650, 50))
+        assertFalse(AutoSelect.switchesQuick(100, 200, 150))
+    }
+
+    @Test
+    fun qualityHistoryIsStoredSeparatelyForEachNetwork() {
+        Store.delete(ctx, "auto-quality.json")
+        AutoSelect.recordQuality(ctx, "server-a|sni", "Wi-Fi", listOf(100, 180, -1), false, 1_000L)
+        AutoSelect.recordQuality(ctx, "server-a|sni", "Wi-Fi", listOf(220), true, 2_000L)
+
+        val wifi = AutoSelect.quality(ctx, "server-a|sni", "Wi-Fi")
+        val mobile = AutoSelect.quality(ctx, "server-a|sni", "Mobile")
+
+        assertEquals(3, wifi.samples)
+        assertEquals(1, wifi.failures)
+        assertTrue(wifi.averageMs > 0.0)
+        assertTrue(wifi.jitterMs > 0.0)
+        assertEquals(1, wifi.slow)
+        assertEquals(0, mobile.samples)
+        assertTrue(AutoSelect.qualityPenalty(wifi, 2_000L) > 0)
+        assertEquals(0, AutoSelect.qualityPenalty(wifi, 20L * 24 * 60 * 60 * 1000))
+        Store.delete(ctx, "auto-quality.json")
+    }
+
+    @Test
+    fun aNewFailureReplacesAnOldLearnedSuccess() {
+        Store.delete(ctx, "auto-learned2.json")
+        AutoSelect.learn(ctx, listOf("server-a"), emptyList(), emptyList())
+        AutoSelect.learn(ctx, emptyList(), listOf("server-a"), emptyList())
+        val learned = AutoSelect.learned(ctx)
+        assertFalse("a failed server must not remain marked successful", "server-a" in learned.yes)
+        assertTrue("the latest failed result must be learned", "server-a" in learned.no)
+        Store.delete(ctx, "auto-learned2.json")
+    }
 }
