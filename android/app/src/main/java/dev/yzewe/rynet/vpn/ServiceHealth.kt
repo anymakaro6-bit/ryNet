@@ -98,7 +98,8 @@ internal fun RynetService.checkHealth() {
     }
     var why: String? = null
     for (attempt in 0 until 2) {
-        if (attempt > 0) Thread.sleep(5000)
+        // Раньше между попытками ждали 5 секунд, теперь 1,5: сервер умер — узнаём быстрее.
+        if (attempt > 0) Thread.sleep(1500)
         if (gen != generation || handle == 0L) return
         val t0 = SystemClock.elapsedRealtime()
         val r = probe(l, settings)
@@ -142,7 +143,8 @@ internal fun RynetService.probe(l: Live, settings: Settings): Any? = runCatching
     CaRoots.ensure()
     val tune = Tune.json(this, settings, chain = true, exit = Selection(l.sub, l.profile), servers = false).toString()
     val body = Subs.body(this, l.sub) ?: return@runCatching null
-    JSONObject(Native.ping(this, body, JSONArray(listOf(l.profile)).toString(), PingMode.Proxy.code, 1, (settings.pingTimeout * 1000).coerceAtLeast(5000), null, settings.pingUrl, tune)).opt(l.profile)
+    // Таймаут проверки: от 4 до 6 секунд (раньше минимум 5, а при настройке выше — сколько угодно).
+    JSONObject(Native.ping(this, body, JSONArray(listOf(l.profile)).toString(), PingMode.Proxy.code, 1, (settings.pingTimeout * 1000).coerceIn(4000, 6000), null, settings.pingUrl, tune)).opt(l.profile)
 }.getOrNull()
 
 internal fun RynetService.answers(l: Live, settings: Settings): Boolean = (probe(l, settings) as? Number)?.toInt()?.let { it >= 0 } == true
