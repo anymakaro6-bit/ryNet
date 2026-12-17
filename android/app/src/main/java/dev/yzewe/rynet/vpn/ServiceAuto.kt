@@ -172,13 +172,22 @@ internal fun RynetService.autoRun(l: Live, gen: Int, why: AutoWhy, error: String
     val current = Selection(l.sub, l.profile)
     AutoSelect.publish(this, prev.copy(running = true))
     val light = why == AutoWhy.Periodic && SystemClock.elapsedRealtime() - autoDeepAt < AUTO_DEEP_MS
-    val st = AutoSelect.evaluate(this, s, AutoSelect.Run(net, current, failed = failed, light = light, service = autoService(), prepare = ::autoPrepare, alive = { gen == generation }))
+    // Быстрый режим при падении сервера: не мерим всё подряд, а берём первый живой сервер
+    // (гонка: ждём всего 0.7 с после первого ответа) и сразу переключаемся.
+    val st = AutoSelect.evaluate(this, s, AutoSelect.Run(net, current, failed = failed, quick = failed, light = light, service = autoService(), prepare = ::autoPrepare, alive = { gen == generation }))
     trimSoon()
-    if (!light) autoDeepAt = SystemClock.elapsedRealtime()
+    if (!light && !failed) autoDeepAt = SystemClock.elapsedRealtime()
     autoFullAt = SystemClock.elapsedRealtime()
     if (gen != generation) return
     AutoSelect.publish(this, st.copy(next = System.currentTimeMillis() + (autoDelay(s, st.mode) ?: 0L)))
-    val to = st.chosen
+    // Если сервер упал, а проверка почему-то выбрала его же, берём лучший из остальных.
+    val to = st.chosen.let { c ->
+        if (failed && c == current) {
+            st.candidates.filter { it.ok && it.pool && it.selection != current }.minByOrNull { it.score }?.selection ?: c
+        } else {
+            c
+        }
+    }
     val held = !failed && why != AutoWhy.Asked && SystemClock.elapsedRealtime() < autoHoldUntil && st.mode == prev.mode
     Diag.event(this, "auto", "state" to "checked", "why" to why.name.lowercase(), "mode" to st.mode.key, "from" to l.profile, "to" to (to?.profile ?: ""), "held" to held, "light" to light)
     if (to == null || to == current || held) {
