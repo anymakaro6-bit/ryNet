@@ -623,6 +623,7 @@ private fun GrainStatus(d: HomeData, act: HomeActions, clock: State<Long>, look:
                 overflow = TextOverflow.Ellipsis
             )
         }
+        if (on) TrafficLine(look.sub, Modifier.padding(top = 6.dp))
         val tail = when {
             vpn.status == Status.On && vpn.failing -> Tail(TailKind.Retry, null)
             vpn.status == Status.Error -> Tail(TailKind.Error, vpn.error)
