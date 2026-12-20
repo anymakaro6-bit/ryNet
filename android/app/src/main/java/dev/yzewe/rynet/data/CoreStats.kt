@@ -24,13 +24,21 @@ class CoreStats private constructor(private val buf: MappedByteBuffer) {
         val proxyConns: Long = 0,
         val proxyOk: Long = 0,
         val proxyFail: Long = 0,
-        val keepAlive: Long = 0
+        val keepAlive: Long = 0,
+        val vpnUp: Long = 0,
+        val vpnDown: Long = 0,
+        val directUp: Long = 0,
+        val directDown: Long = 0
     )
 
     fun read(): Snapshot? {
         if (buf.getLong(0) != MAGIC) return null
         fun slot(i: Int) = buf.getLong(i * 8)
-        return Snapshot(slot(1), slot(2), slot(3), slot(4), slot(5), slot(6), slot(7), slot(8), SystemClock.elapsedRealtime(), (9..13).map(::slot), slot(17), slot(18), slot(19), slot(20))
+        return Snapshot(
+            slot(1), slot(2), slot(3), slot(4), slot(5), slot(6), slot(7), slot(8), SystemClock.elapsedRealtime(), (9..13).map(::slot),
+            slot(17), slot(18), slot(19), slot(20),
+            slot(21), slot(22), slot(23), slot(24)
+        )
     }
 
     data class Skip(val why: String, val tried: Long, val ok: Long)
