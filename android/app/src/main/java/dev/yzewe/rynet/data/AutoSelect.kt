@@ -646,12 +646,25 @@ object AutoSelect {
                 ping(ctx, s, run, lead, timeout).forEach { (k, v) -> tries.getOrPut(k) { mutableListOf() } += v }
             }
         }
-        if (mode == NetMode.Whitelist && run.alive()) {
+        // Проверка "несёт ли сервер больше 16 КБ": пинг проходит, а соединение может
+        // обрываться после первых 16 КБ (как у ТСПУ/МТС). В белых списках проверяем
+        // как раньше, в обычном режиме (кроме быстрых проверок) теперь тоже.
+        val carryTest = mode == NetMode.Whitelist || (mode == NetMode.Free && !run.quick)
+        if (carryTest && run.alive()) {
             fun best(e: Entry) = tries[e.key].orEmpty().filter { it >= 0 }.minOrNull() ?: Int.MAX_VALUE
-            var left = passing(all).sortedWith(compareBy<Entry> { if (it.whitelist) 0 else 1 }.thenBy { if (it.sel == run.current) 0 else 1 }.thenBy(::best))
+            var left = if (mode == NetMode.Whitelist) {
+                passing(all).sortedWith(compareBy<Entry> { if (it.whitelist) 0 else 1 }.thenBy { if (it.sel == run.current) 0 else 1 }.thenBy(::best))
+            } else {
+                passing(all).sortedWith(compareBy<Entry> { if (it.sel == run.current) 0 else 1 }.thenBy { if (prefers(it)) 0 else 1 }.thenBy(::best))
+            }
+            val size = if (mode == NetMode.Free) {
+                if (small) 2 else 4
+            } else {
+                if (small) 3 else 6
+            }
             repeat(3) {
                 if (left.isEmpty() || carried.isNotEmpty() || !run.alive()) return@repeat
-                val chunk = left.take(if (small) 3 else 6)
+                val chunk = left.take(size)
                 left = left.drop(chunk.size)
                 carry(ctx, s, run, chunk, timeout).forEach { (k, v) -> if (v == Carry.Ok) carried += k else squeezed += k }
             }
