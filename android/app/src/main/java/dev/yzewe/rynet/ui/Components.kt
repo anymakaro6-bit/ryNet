@@ -126,13 +126,13 @@ fun CircleIconButton(
     modifier: Modifier = Modifier,
     accent: Boolean = false,
     size: Dp = 40.dp,
-    container: Color = if (accent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.card,
-    tint: Color = if (accent) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+    container: Color = if (accent) OrnamentRed else OrnamentGreen,
+    tint: Color = Color.White,
     raised: Boolean = false
 ) {
     FilledIconButton(
         onClick = hapticOnClick(onClick = onClick),
-        modifier = modifier.minimumInteractiveComponentSize().then(if (raised) Modifier.shadow(6.dp, CircleShape, ambientColor = RaisedShade, spotColor = RaisedShade) else Modifier).size(size),
+        modifier = modifier.minimumInteractiveComponentSize().then(if (raised) Modifier.shadow(6.dp, CircleShape, ambientColor = RaisedShade, spotColor = RaisedShade) else Modifier).size(size).ornament(),
         shapes = IconButtonDefaults.shapes(),
         colors = IconButtonDefaults.filledIconButtonColors(containerColor = container, contentColor = tint)
     ) {
@@ -148,8 +148,8 @@ fun PillButton(
     accent: Boolean = true,
     enabled: Boolean = true,
     height: Dp = ButtonDefaults.MediumContainerHeight,
-    container: Color = if (accent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
-    contentColor: Color = if (accent) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+    container: Color = if (accent) OrnamentRed else OrnamentGreen,
+    contentColor: Color = Color.White,
     haptic: Haptic = Haptic.Tap,
     padding: Dp? = null,
     leading: (@Composable () -> Unit)? = null
