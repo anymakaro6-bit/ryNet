@@ -31,6 +31,17 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.weight
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -665,6 +676,8 @@ internal fun App(s: UiState, only: Screen? = null) {
         }
     }
     LaunchedEffect(s.screen) { if (only != null && s.screen == Screen.Home) (ctx as? Activity)?.finish() }
+    Column(Modifier.fillMaxSize()) {
+    Box(Modifier.weight(1f)) {
     AnimatedContent(
         targetState = s.screen,
         transitionSpec = {
@@ -715,6 +728,15 @@ internal fun App(s: UiState, only: Screen? = null) {
             }
 
             Screen.Servers -> ServersPage(pane = false)
+
+            Screen.Groups -> NekoGroupsScreen(
+                automatic = s.settings.autoSelect,
+                chosenName = (s.auto?.chosen ?: sel)?.let { pick -> s.profiles(ctx, pick.sub).byRemarks(pick.profile)?.name },
+                onEnableAuto = { if (!s.settings.autoSelect) autoOn() },
+                onDisableAuto = { if (s.settings.autoSelect) manual() },
+                onDetails = { s.sheet = Sheet.AutoWhy },
+                onServers = { s.screen = Screen.Servers }
+            )
 
             Screen.Settings, Screen.SettingsPage, Screen.Rules, Screen.RulesText, Screen.Diag -> {}
 
@@ -803,6 +825,11 @@ internal fun App(s: UiState, only: Screen? = null) {
                 }
             }
         }
+    }
+    }
+    if (!serversOnly && s.screen in setOf(Screen.Home, Screen.Servers, Screen.Groups)) {
+        NekoBottomBar(s.screen, onHome = { s.screen = Screen.Home }, onServers = { s.screen = Screen.Servers }, onGroups = { s.screen = Screen.Groups }, onSettings = { ctx.startActivity(SettingsActivity.intent(ctx)) })
+    }
     }
 
     when (s.sheet) {

@@ -88,11 +88,11 @@ import kotlinx.coroutines.withContext
 
 enum class Sheet { None, Entry, AutoWhy }
 
-enum class Screen { Home, Servers, AddSub, Speed, Settings, SettingsPage, Rules, RulesText, Diag }
+enum class Screen { Home, Servers, Groups, AddSub, Speed, Settings, SettingsPage, Rules, RulesText, Diag }
 
 internal fun depth(s: Screen) = when (s) {
     Screen.Home -> 0
-    Screen.Servers, Screen.AddSub, Screen.Speed, Screen.Settings -> 1
+    Screen.Servers, Screen.Groups, Screen.AddSub, Screen.Speed, Screen.Settings -> 1
     Screen.SettingsPage, Screen.Diag -> 2
     Screen.Rules -> 3
     Screen.RulesText -> 4
